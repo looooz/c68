@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>正则表达式在线测试工具</title>
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/element-plus@2.9.1/dist/index.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/element-plus@2.9.1/theme-chalk/dark/css-vars.css">
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+<div id="app">
+    <el-container class="app-container" :class="{ 'dark-mode': isDark }">
+        <el-header class="app-header">
+            <div class="header-left">
+                <span class="logo">.* Regex Tester</span>
+                <el-tag type="info" size="small" style="margin-left:12px">在线正则表达式测试工具</el-tag>
+            </div>
+            <div class="header-right">
+                <el-tooltip content="正则表达式详解" placement="bottom">
+                    <el-button :icon="InfoFilled" circle size="small" @click="showExplainDialog"></el-button>
+                </el-tooltip>
+                <el-tooltip :content="isDark ? '切换浅色模式' : '切换深色模式'" placement="bottom">
+                    <el-button :icon="isDark ? Sunny : Moon" circle size="small" @click="toggleTheme"></el-button>
+                </el-tooltip>
+            </div>
+        </el-header>
+        <el-main class="app-main">
+            <el-row :gutter="16" class="full-height-row">
+                <el-col :span="16" class="left-col">
+                    <div class="regex-input-section card">
+                        <div class="section-title">正则表达式</div>
+                        <div class="regex-row">
+                            <span class="regex-slash">/</span>
+                            <el-input
+                                v-model="pattern"
+                                placeholder="输入正则表达式..."
+                                clearable
+                                class="regex-input"
+                                @input="onPatternChange"
+                                @keyup.enter="onPatternChange"
+                            ></el-input>
+                            <span class="regex-slash">/</span>
+                            <div class="flags-row">
+                                <el-check-tag
+                                    v-for="f in flagOptions"
+                                    :key="f.value"
+                                    :checked="flags[f.value]"
+                                    @change="toggleFlag(f.value)"
+                                    class="flag-tag"
+                                >{{ f.label }}</el-check-tag>
+                            </div>
+                        </div>
+                        <div class="regex-error" v-if="regexError">
+                            <el-alert :title="regexError" type="error" :closable="false" show-icon></el-alert>
+                        </div>
+                        <div class="template-row">
+                            <span class="template-label">常用模板：</span>
+                            <el-tag
+                                v-for="t in templates"
+                                :key="t.name"
+                                class="template-tag"
+                                effect="plain"
+                                @click="applyTemplate(t)"
+                            >{{ t.name }}</el-tag>
+                        </div>
+                    </div>
+
+                    <div class="test-text-section card">
+                        <div class="section-header">
+                            <span class="section-title">测试文本</span>
+                            <div class="section-actions">
+                                <el-button size="small" @click="loadSampleText">加载示例</el-button>
+                                <el-button size="small" @click="testText = ''">清空</el-button>
+                            </div>
+                        </div>
+                        <div class="text-editor-wrapper">
+                            <div class="line-numbers" ref="lineNumbers">
+                                <div v-for="n in lineCount" :key="n" class="line-number">{{ n }}</div>
+                            </div>
+                            <el-input
+                                v-model="testText"
+                                type="textarea"
+                                :autosize="{ minRows: 8, maxRows: 20 }"
+                                placeholder="输入待测试文本..."
+                                class="test-textarea"
+                                @input="onTestTextChange"
+                                ref="testTextarea"
+                            ></el-input>
+                        </div>
+                    </div>
+
+                    <div class="highlight-section card" v-if="testText">
+                        <div class="section-title">匹配高亮</div>
+                        <div class="highlight-content" v-html="highlightedText"></div>
+                    </div>
+
+                    <div class="replace-section card" v-if="matches.length > 0">
+                        <div class="section-title">替换预览</div>
+                        <div class="replace-row">
+                            <el-input
+                                v-model="replacePattern"
+                                placeholder="替换表达式，如 $1 $2 ..."
+                                class="replace-input"
+                                @input="onReplaceChange"
+                            >
+                                <template #prepend>替换为</template>
+                            </el-input>
+                            <el-button type="primary" @click="copyReplaceResult">复制结果</el-button>
+                        </div>
+                        <div class="replace-result" v-if="replaceResult !== null">
+                            <div class="result-label">替换结果：</div>
+                            <pre class="result-text">{{ replaceResult }}</pre>
+                        </div>
+                    </div>
+                </el-col>
+
+                <el-col :span="8" class="right-col">
+                    <div class="match-result-section card">
+                        <div class="section-header">
+                            <span class="section-title">匹配结果</span>
+                            <el-tag :type="matches.length > 0 ? 'success' : 'info'" size="small">
+                                {{ matches.length }} 个匹配
+                            </el-tag>
+                        </div>
+                        <div class="match-list" v-if="matches.length > 0">
+                            <div
+                                v-for="(m, idx) in matches"
+                                :key="idx"
+                                class="match-item"
+                                @mouseenter="hoverMatch = idx"
+                                @mouseleave="hoverMatch = -1"
+                            >
+                                <div class="match-header">
+                                    <el-tag size="small" type="primary">匹配 {{ idx + 1 }}</el-tag>
+                                    <span class="match-pos">位置 {{ m.index }} - {{ m.index + m[0].length }}</span>
+                                </div>
+                                <div class="match-value">{{ m[0] }}</div>
+                                <div class="match-groups" v-if="m.groups && m.groups.length > 0">
+                                    <div v-for="(g, gi) in m.groups" :key="gi" class="group-item">
+                                        <el-tag size="small" effect="plain">分组 {{ gi + 1 }}</el-tag>
+                                        <span class="group-value">{{ g !== undefined ? g : '(未捕获)' }}</span>
+                                    </div>
+                                </div>
+                                <div class="named-groups" v-if="m.namedGroups && Object.keys(m.namedGroups).length > 0">
+                                    <div v-for="(val, name) in m.namedGroups" :key="name" class="group-item">
+                                        <el-tag size="small" effect="plain" type="warning">{{ name }}</el-tag>
+                                        <span class="group-value">{{ val !== undefined ? val : '(未捕获)' }}</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="no-match" v-else-if="pattern">
+                            <el-empty description="无匹配结果" :image-size="60"></el-empty>
+                        </div>
+                    </div>
+
+                    <div class="group-tree-section card" v-if="allGroups.length > 0">
+                        <div class="section-title">分组捕获树</div>
+                        <el-tree
+                            :data="groupTreeData"
+                            :props="{ label: 'label', children: 'children' }"
+                            default-expand-all
+                            class="group-tree"
+                        >
+                            <template #default="{ data }">
+                                <span class="tree-node">
+                                    <el-tag :type="data.type === 'match' ? 'primary' : data.type === 'group' ? 'success' : 'warning'" size="small">
+                                        {{ data.tag }}
+                                    </el-tag>
+                                    <span class="tree-value">{{ data.value }}</span>
+                                </span>
+                            </template>
+                        </el-tree>
+                    </div>
+
+                    <div class="history-section card">
+                        <div class="section-header">
+                            <span class="section-title">历史记录</span>
+                            <el-button size="small" text type="danger" @click="clearHistory">清空</el-button>
+                        </div>
+                        <div class="history-list" v-if="history.length > 0">
+                            <div v-for="h in history" :key="h.id" class="history-item" @click="loadHistory(h)">
+                                <div class="history-pattern">{{ h.pattern }}</div>
+                                <div class="history-meta">
+                                    <el-tag size="small" effect="plain">{{ h.flags }}</el-tag>
+                                    <span class="history-time">{{ h.timestamp }}</span>
+                                    <el-button size="small" text type="danger" @click.stop="deleteHistory(h.id)">
+                                        <el-icon><Delete /></el-icon>
+                                    </el-button>
+                                </div>
+                            </div>
+                        </div>
+                        <div v-else class="no-match">
+                            <el-empty description="暂无历史" :image-size="40"></el-empty>
+                        </div>
+                    </div>
+                </el-col>
+            </el-row>
+
+            <el-row :gutter="16" class="bottom-row">
+                <el-col :span="12">
+                    <div class="syntax-section card">
+                        <div class="section-title">常用语法参考</div>
+                        <el-tabs v-model="syntaxTab" class="syntax-tabs">
+                            <el-tab-pane label="元字符" name="meta">
+                                <div class="syntax-grid">
+                                    <div v-for="s in syntaxMeta" :key="s.char" class="syntax-item" @click="insertSyntax(s.char)">
+                                        <code class="syntax-char">{{ s.char }}</code>
+                                        <span class="syntax-desc">{{ s.desc }}</span>
+                                    </div>
+                                </div>
+                            </el-tab-pane>
+                            <el-tab-pane label="量词" name="quantifier">
+                                <div class="syntax-grid">
+                                    <div v-for="s in syntaxQuantifier" :key="s.char" class="syntax-item" @click="insertSyntax(s.char)">
+                                        <code class="syntax-char">{{ s.char }}</code>
+                                        <span class="syntax-desc">{{ s.desc }}</span>
+                                    </div>
+                                </div>
+                            </el-tab-pane>
+                            <el-tab-pane label="字符类" name="charclass">
+                                <div class="syntax-grid">
+                                    <div v-for="s in syntaxCharClass" :key="s.char" class="syntax-item" @click="insertSyntax(s.char)">
+                                        <code class="syntax-char">{{ s.char }}</code>
+                                        <span class="syntax-desc">{{ s.desc }}</span>
+                                    </div>
+                                </div>
+                            </el-tab-pane>
+                            <el-tab-pane label="断言" name="assertion">
+                                <div class="syntax-grid">
+                                    <div v-for="s in syntaxAssertion" :key="s.char" class="syntax-item" @click="insertSyntax(s.char)">
+                                        <code class="syntax-char">{{ s.char }}</code>
+                                        <span class="syntax-desc">{{ s.desc }}</span>
+                                    </div>
+                                </div>
+                            </el-tab-pane>
+                        </el-tabs>
+                    </div>
+                </el-col>
+                <el-col :span="12">
+                    <div class="cases-section card">
+                        <div class="section-header">
+                            <span class="section-title">测试用例</span>
+                            <el-button size="small" type="primary" @click="showSaveCaseDialog">保存当前用例</el-button>
+                        </div>
+                        <div class="cases-list">
+                            <div v-for="c in testCases" :key="c.id" class="case-item">
+                                <div class="case-info" @click="loadCase(c)">
+                                    <div class="case-name">{{ c.name }}</div>
+                                    <div class="case-pattern">/{{ c.pattern }}/{{ c.flags }}</div>
+                                </div>
+                                <el-button size="small" text type="danger" @click="deleteCase(c.id)">
+                                    <el-icon><Delete /></el-icon>
+                                </el-button>
+                            </div>
+                            <div v-if="testCases.length === 0" class="no-match">
+                                <el-empty description="暂无保存的用例" :image-size="40"></el-empty>
+                            </div>
+                        </div>
+                    </div>
+                </el-col>
+            </el-row>
+        </el-main>
+    </el-container>
+
+    <el-dialog v-model="explainDialogVisible" title="正则表达式详解" width="600px">
+        <div v-if="explainText" class="explain-content">
+            <pre>{{ explainText }}</pre>
+        </div>
+        <div v-else>
+            <el-empty description="请先输入正则表达式"></el-empty>
+        </div>
+    </el-dialog>
+
+    <el-dialog v-model="saveCaseDialogVisible" title="保存测试用例" width="400px">
+        <el-form label-width="80px">
+            <el-form-item label="用例名称">
+                <el-input v-model="newCaseName" placeholder="请输入用例名称"></el-input>
+            </el-form-item>
+        </el-form>
+        <template #footer>
+            <el-button @click="saveCaseDialogVisible = false">取消</el-button>
+            <el-button type="primary" @click="saveCase">保存</el-button>
+        </template>
+    </el-dialog>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/element-plus@2.9.1/dist/index.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@element-plus/icons-vue@2.3.1/dist/index.iife.min.js"></script>
+<script src="/js/app.js"></script>
+</body>
+</html>
